@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Phone Streamer (+999 IQ)</title>
+    <style>
+        body { background: #121212; color: #00ff00; font-family: monospace; text-align: center; padding: 20px; }
+        button { background: #00ff00; color: #000; border: none; padding: 20px; font-weight: bold; border-radius: 10px; cursor: pointer; width: 100%; }
+        #log { text-align: left; background: #000; padding: 10px; height: 150px; overflow-y: auto; margin-top: 20px; font-size: 12px; border: 1px solid #333; }
+    </style>
+</head>
+<body>
+    <h2>SENDER (PHONE)</h2>
+    <button id="startBtn">ЗАПУСТИТЬ ТРАНСЛЯЦИЮ ROBLOX</button>
+    <div id="log">Система готова...</div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getDatabase, ref, set, onValue, update } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+        const firebaseConfig = { databaseURL: "https://antongram-2ebe3-default-rtdb.europe-west1.firebasedatabase.app/" };
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+        const streamRef = ref(db, 'v1/stream');
+
+        const log = (msg) => { const d = document.getElementById('log'); d.innerHTML += `> ${msg}<br>`; d.scrollTop = d.scrollHeight; };
+
+        let pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+
+        document.getElementById('startBtn').onclick = async () => {
+            try {
+                log("Запрос захвата экрана...");
+                const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: 1920, height: 1080 }, audio: true });
+                stream.getTracks().forEach(track => pc.addTrack(track, stream));
+                log("Экран захвачен!");
+
+                // ICE Candidates
+                pc.onicecandidate = e => {
+                    if (e.candidate) update(ref(db, 'v1/stream/ice/phone'), { [Date.now()]: JSON.stringify(e.candidate) });
+                };
+
+                // Создаем Offer
+                const offer = await pc.createOffer();
+                await pc.setLocalDescription(offer);
+                await set(ref(db, 'v1/stream/offer'), { sdp: offer.sdp, type: offer.type });
+                log("Offer отправлен в Firebase. Жду планшет...");
+
+                // Слушаем ответ (Answer)
+                onValue(ref(db, 'v1/stream/answer'), async (snapshot) => {
+                    if (snapshot.exists() && !pc.currentRemoteDescription) {
+                        log("Ответ от планшета получен!");
+                        await pc.setRemoteDescription(new RTCSessionDescription(snapshot.val()));
+                    }
+                });
+
+                // Слушаем ICE от планшета
+                onValue(ref(db, 'v1/stream/ice/tablet'), (snapshot) => {
+                    if (snapshot.exists()) {
+                        Object.values(snapshot.val()).forEach(c => pc.addIceCandidate(new RTCIceCandidate(JSON.parse(c))));
+                    }
+                });
+
+            } catch (err) { log("Ошибка: " + err.message); }
+        };
+    </script>
+</body>
+</html>
